@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Състезание с колички</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #2d3748; /* Тъмно сив фон за извън пътя */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none; /* Предотвратява зуумване при игра на телефон */
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            background-color: #4a5568; /* Цвят на асфалта */
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* За да може кликовете да минават към канваса, освен ако не са върху бутон */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        .panel {
+            pointer-events: auto;
+            background: rgba(15, 23, 42, 0.9);
+            padding: 2rem;
+            border-radius: 1rem;
+            text-align: center;
+            color: white;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border: 2px solid #3b82f6;
+        }
+        #score-display {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 1.5rem;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Тук ще се рисува играта -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Резултат по време на игра -->
+    <div id="score-display">Резултат: <span id="current-score">0</span></div>
+
+    <!-- Потребителски интерфейс (Менюта) -->
+    <div id="ui-layer">
+        <!-- Начално меню -->
+        <div id="start-screen" class="panel">
+            <h1 class="text-4xl font-bold mb-4 text-blue-400">ЛУДА НАДПРЕВАРА</h1>
+            <p class="mb-6 text-gray-300">Избягвай другите коли!</p>
+            <p class="mb-6 text-sm text-gray-400">
+                💻 Компютър: Стрелки Наляво/Надясно<br>
+                📱 Телефон: Докосни лявата/дясната половина
+            </p>
+            <button id="start-btn" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-8 rounded-full transition transform hover:scale-105">
+                ИГРАЙ
+            </button>
+        </div>
+
+        <!-- Меню при край на играта -->
+        <div id="game-over-screen" class="panel hidden">
+            <h1 class="text-4xl font-bold mb-2 text-red-500">КРАШ!</h1>
+            <p class="mb-6 text-xl">Твоят резултат: <span id="final-score" class="font-bold text-yellow-400">0</span></p>
+            <button id="restart-btn" class="bg-green-600 hover:bg-green-500 text-white font-bold py-3 px-8 rounded-full transition transform hover:scale-105">
+                ОПИТАЙ ПАК
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Взимаме елементите от HTML
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const currentScoreEl = document.getElementById('current-score');
+        const finalScoreEl = document.getElementById('final-score');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // Настройки на играта
+        let gameState = 'start'; // 'start', 'playing', 'gameover'
+        let score = 0;
+        let gameSpeed = 5;
+        let animationId;
+        let frameCount = 0;
+        
+        // Линии на пътя (за ефект на движение)
+        let lineOffset = 0;
+
+        // Настройка на размера на екрана
+        function resizeCanvas() {
+            // Правим пътя широк максимум 500px или колкото е екрана
+            canvas.width = Math.min(window.innerWidth, 500);
+            canvas.height = window.innerHeight;
+            
+            // Ако променяме размера докато играем, да запазим играча в границите
+            if(player.x > canvas.width) player.x = canvas.width / 2;
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        // Обект за играча (нашата червена спортна кола)
+        const player = {
+            x: 0,
+            y: 0,
+            width: 50,
+            height: 80,
+            speed: 7,
+            dx: 0,
+            emoji: '🏎️'
+        };
+
+        // Масив за другите коли (препятствията)
+        let obstacles = [];
+        const obstacleEmojis = ['🚙', '🚕', '🚓', '🚚', '🚜'];
+
+        // Инициализиране на играта
+        function initGame() {
+            resizeCanvas();
+            player.x = canvas.width / 2;
+            player.y = canvas.height - 120;
+            player.dx = 0;
+            obstacles = [];
+            score = 0;
+            gameSpeed = 5;
+            frameCount = 0;
+            currentScoreEl.innerText = score;
+            gameState = 'playing';
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            
+            // Стартираме главния цикъл
+            gameLoop();
+        }
+
+        // Създаване на нова кола-препятствие
+        function spawnObstacle() {
+            // Избираме произволна позиция по X
+            const minX = 40;
+            const maxX = canvas.width - 40;
+            const randomX = Math.random() * (maxX - minX) + minX;
+            
+            // Избираме произволна кола
+            const randomEmoji = obstacleEmojis[Math.floor(Math.random() * obstacleEmojis.length)];
+
+            obstacles.push({
+                x: randomX,
+                y: -100, // Започва извън екрана отгоре
+                width: 50,
+                height: 80,
+                emoji: randomEmoji,
+                speedOffset: Math.random() * 2 // Някои коли са малко по-бързи
+            });
+        }
+
+        // Управление с клавиатура
+        document.addEventListener('keydown', (e) => {
+            if (gameState !== 'playing') return;
+            if (e.key === 'ArrowLeft' || e.key === 'a') {
+                player.dx = -player.speed;
+            } else if (e.key === 'ArrowRight' || e.key === 'd') {
+                player.dx = player.speed;
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'a' || e.key === 'd') {
+                player.dx = 0;
+            }
+        });
+
+        // Управление с докосване (за телефони)
+        document.addEventListener('touchstart', (e) => {
+            if (gameState !== 'playing') return;
+            const touchX = e.touches[0].clientX;
+            // Проверяваме дали докосването е в лявата или дясната част на екрана
+            const screenMiddle = window.innerWidth / 2;
+            if (touchX < screenMiddle) {
+                player.dx = -player.speed;
+            } else {
+                player.dx = player.speed;
+            }
+        });
+
+        document.addEventListener('touchend', () => {
+            player.dx = 0;
+        });
+
+        // Функция за рисуване на кола (с емоджи)
+        function drawCar(x, y, emoji, size) {
+            ctx.font = `${size}px Arial`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            // Добавяме малка сянка
+            ctx.shadowColor = "rgba(0,0,0,0.5)";
+            ctx.shadowBlur = 10;
+            ctx.fillText(emoji, x, y);
+            // Премахваме сянката за другите елементи
+            ctx.shadowBlur = 0;
+        }
+
+        // Проверка за сблъсък (с малко намалени граници за да е по-честно)
+        function checkCollision(rect1, rect2) {
+            const hitBoxShrink = 15; // Правим "кутията" за удар малко по-малка от картинката
+            return (
+                rect1.x - rect1.width/2 + hitBoxShrink < rect2.x + rect2.width/2 - hitBoxShrink &&
+                rect1.x + rect1.width/2 - hitBoxShrink > rect2.x - rect2.width/2 + hitBoxShrink &&
+                rect1.y - rect1.height/2 + hitBoxShrink < rect2.y + rect2.height/2 - hitBoxShrink &&
+                rect1.y + rect1.height/2 - hitBoxShrink > rect2.y - rect2.height/2 + hitBoxShrink
+            );
+        }
+
+        // Край на играта
+        function gameOver() {
+            gameState = 'gameover';
+            cancelAnimationFrame(animationId);
+            finalScoreEl.innerText = score;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        // Основен цикъл на играта (обновяване и рисуване)
+        function gameLoop() {
+            if (gameState !== 'playing') return;
+
+            // 1. ИЗЧИСТВАНЕ И РИСУВАНЕ НА ФОНА
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Рисуване на трева отстрани (ако пътя е по-тесен от прозореца)
+            ctx.fillStyle = '#2f855a'; // Зелено
+            ctx.fillRect(0, 0, 20, canvas.height);
+            ctx.fillRect(canvas.width - 20, 0, 20, canvas.height);
+
+            // Рисуване на маркировката (движещи се линии)
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 10;
+            ctx.setLineDash([40, 40]); // Дължина на линията, дължина на дупката
+            lineOffset -= gameSpeed;
+            if (lineOffset < -80) lineOffset = 0;
+            ctx.lineDashOffset = lineOffset;
+            
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]); // Възстановяване на нормална линия
+
+            // 2. ОБНОВЯВАНЕ НА ИГРАЧА
+            player.x += player.dx;
+
+            // Ограничаване на играча да не излиза от пътя
+            if (player.x < 45) player.x = 45;
+            if (player.x > canvas.width - 45) player.x = canvas.width - 45;
+
+            // Рисуване на играча
+            drawCar(player.x, player.y, player.emoji, 60);
+
+            // 3. ОБНОВЯВАНЕ НА ПРЕПЯТСТВИЯТА
+            frameCount++;
+            
+            // Създаваме нови коли през определен интервал
+            // Колкото по-висок резултат, толкова по-често се появяват
+            let spawnRate = Math.max(30, 80 - Math.floor(score / 50)); 
+            if (frameCount % spawnRate === 0) {
+                spawnObstacle();
+            }
+
+            for (let i = 0; i < obstacles.length; i++) {
+                let obs = obstacles[i];
+                
+                // Движение надолу
+                obs.y += gameSpeed + obs.speedOffset;
+
+                // Рисуване
+                drawCar(obs.x, obs.y, obs.emoji, 60);
+
+                // Проверка за сблъсък
+                if (checkCollision(player, obs)) {
+                    gameOver();
+                    return; // Спираме цикъла веднага
+                }
+
+                // Ако колата излезе от екрана долу, я махаме и даваме точки
+                if (obs.y > canvas.height + 100) {
+                    obstacles.splice(i, 1);
+                    i--; // Коригираме индекса след изтриване
+                    score += 10;
+                    currentScoreEl.innerText = score;
+                    
+                    // Увеличаваме скоростта постепенно
+                    if (score % 100 === 0) {
+                        gameSpeed += 0.5;
+                    }
+                }
+            }
+
+            // Поискваме следващия кадър
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        // Слушатели за бутоните
+        startBtn.addEventListener('click', initGame);
+        restartBtn.addEventListener('click', initGame);
+
+        // Първоначална настройка на екрана
+        resizeCanvas();
+    </script>
+</body>
+</html>
